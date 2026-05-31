@@ -18,6 +18,8 @@ struct StreamSettings: Codable, Equatable {
     var overlayTriggerButton: OverlayTriggerButton = .start
     /// Default Siri Remote input mode when a stream session starts.
     var defaultRemoteInputMode: RemoteInputMode = .mouse
+    /// Enable 5.1 surround sound (multi-channel Opus). Requires a surround-capable audio output.
+    var surroundAudio: Bool = false
     /// Preferred zone URL, e.g. "https://np-aws-us-n-virginia-1.cloudmatchbeta.nvidiagrid.net/"
     /// nil = let the GFN default VPC handle routing.
     var preferredZoneUrl: String? = nil

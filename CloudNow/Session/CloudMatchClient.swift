@@ -166,7 +166,7 @@ private func buildSessionRequestBody(_ input: SessionCreateRequest) -> [String: 
                 "dpi": 100,
             ]],
             "useOps": true,
-            "audioMode": 2,
+            "audioMode": input.settings.surroundAudio ? 1 : 2,
             "metaData": [
                 ["key": "SubSessionId", "value": UUID().uuidString],
                 ["key": "wssignaling", "value": "1"],
@@ -174,7 +174,7 @@ private func buildSessionRequestBody(_ input: SessionCreateRequest) -> [String: 
                 ["key": "networkType", "value": "Unknown"],
                 ["key": "ClientImeSupport", "value": "0"],
                 ["key": "clientPhysicalResolution", "value": "{\"horizontalPixels\":\(width),\"verticalPixels\":\(height)}"],
-                ["key": "surroundAudioInfo", "value": "2"],
+                ["key": "surroundAudioInfo", "value": input.settings.surroundAudio ? "1" : "2"],
             ],
             "sdrHdrMode": isHdr ? 1 : 0,
             "clientDisplayHdrCapabilities": isHdr ? [
@@ -182,7 +182,7 @@ private func buildSessionRequestBody(_ input: SessionCreateRequest) -> [String: 
                 "hdrEdrSupportedFlagsInUint32": 1,
                 "staticMetadataDescriptorId": 0,
             ] : NSNull(),
-            "surroundAudioInfo": 0,
+            "surroundAudioInfo": input.settings.surroundAudio ? 1 : 0,
             "remoteControllersBitmap": 0,
             "clientTimezoneOffset": tzOffset,
             "enhancedStreamMode": 1,

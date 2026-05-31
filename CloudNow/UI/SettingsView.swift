@@ -153,7 +153,17 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Microphone") {
+                Section("Audio") {
+                    Toggle(isOn: $vm.streamSettings.surroundAudio) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("5.1 Surround Sound")
+                            Text("Sends multi-channel Opus audio. Requires a surround-capable receiver or soundbar connected via eARC/HDMI.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    }
+
                     Toggle(isOn: $vm.streamSettings.micEnabled) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Use Microphone")

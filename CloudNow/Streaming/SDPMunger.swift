@@ -97,14 +97,24 @@ enum SDPMunger {
 
     /// Appends b=AS: bandwidth hints after each m=video and m=audio line.
     /// Skips injection if a b= line already follows (idempotent).
-    /// Also appends stereo=1 to the opus fmtp line for stereo audio.
-    static func injectBandwidth(_ sdp: String, videoKbps: Int, audioKbps: Int = 128) -> String {
+    /// Also configures Opus for stereo or 5.1 surround audio.
+    ///
+    /// When `surroundAudio` is true and the server's offer contains `multiopus/48000/6`,
+    /// the answer must preserve the multiopus codec lines. WebRTC's default decoder factory
+    /// marks AudioDecoderMultiChannelOpus as "NotAdvertised" — it won't appear in the
+    /// generated answer — so we re-inject the multiopus rtpmap/fmtp from the offer into
+    /// the answer's m=audio section. The decoder still handles it at runtime.
+    ///
+    /// When the server sends standard `opus/48000/2` (stereo-only offer), we append
+    /// `stereo=1` to the fmtp line as before.
+    static func injectBandwidth(_ sdp: String, videoKbps: Int, audioKbps: Int = 128, surroundAudio: Bool = false) -> String {
         let sep = sdp.contains("\r\n") ? "\r\n" : "\n"
         let lines = sdp.components(separatedBy: sep)
+        let effectiveAudioKbps = surroundAudio ? 512 : audioKbps
         var result: [String] = []
         for (i, line) in lines.enumerated() {
-            // Append stereo=1 to the opus fmtp line if not already present
-            if line.hasPrefix("a=fmtp:") && line.contains("minptime=") && !line.contains("stereo=1") {
+            // Configure opus fmtp for stereo (when not surround)
+            if !surroundAudio && line.hasPrefix("a=fmtp:") && line.contains("minptime=") && !line.contains("stereo=1") {
                 result.append(line + ";stereo=1")
                 continue
             }
@@ -114,9 +124,101 @@ enum SDPMunger {
             if line.hasPrefix("m=video") && !next.hasPrefix("b=") {
                 result.append("b=AS:\(videoKbps)")
             } else if line.hasPrefix("m=audio") && !next.hasPrefix("b=") {
-                result.append("b=AS:\(audioKbps)")
+                result.append("b=AS:\(effectiveAudioKbps)")
             }
         }
+        return result.joined(separator: sep)
+    }
+
+    // MARK: - Surround Audio (multiopus)
+
+    /// Ensures the answer SDP accepts the server's `multiopus/48000/6` codec for 5.1 surround.
+    ///
+    /// The GFN server sends `multiopus` in its offer when `surroundAudioInfo=1`. However,
+    /// WebRTC's default factory doesn't advertise multiopus support, so the generated answer
+    /// may reject the audio m-line (port 0) or fall back to stereo opus.
+    ///
+    /// This method detects when the answer's m=audio section is missing the multiopus payload
+    /// type that was present in the offer, and re-injects it. The underlying libwebrtc decoder
+    /// *can* decode multiopus — it's just not advertised.
+    ///
+    /// Call this on the answer SDP, passing the original offer SDP for reference.
+    static func ensureMultiopus(answer: String, offer: String) -> String {
+        let sep = answer.contains("\r\n") ? "\r\n" : "\n"
+
+        // Check if the offer contains multiopus
+        let offerLines = offer.components(separatedBy: offer.contains("\r\n") ? "\r\n" : "\n")
+        var multiopusPT: String?
+        var multiopusRtpmap: String?
+        var multiopusFmtp: String?
+        var multiopusRtcpFb: String?
+
+        for line in offerLines {
+            if line.hasPrefix("a=rtpmap:") && line.lowercased().contains("multiopus") {
+                let pt = String(line.dropFirst("a=rtpmap:".count)).components(separatedBy: " ").first ?? ""
+                multiopusPT = pt
+                multiopusRtpmap = line
+            }
+            if let pt = multiopusPT {
+                if line.hasPrefix("a=fmtp:\(pt) ") { multiopusFmtp = line }
+                if line.hasPrefix("a=rtcp-fb:\(pt) ") { multiopusRtcpFb = line }
+            }
+        }
+
+        // If offer doesn't have multiopus, nothing to do
+        guard let pt = multiopusPT, let rtpmap = multiopusRtpmap else { return answer }
+
+        // Check if the answer already has multiopus (unlikely but possible)
+        let answerLines = answer.components(separatedBy: sep)
+        if answerLines.contains(where: { $0.lowercased().contains("multiopus") }) { return answer }
+
+        // Find the m=audio line in the answer and fix it
+        var result: [String] = []
+        var inAudio = false
+        var audioFixed = false
+
+        for line in answerLines {
+            if line.hasPrefix("m=audio") {
+                inAudio = true
+                // If port is 0 (rejected), rewrite to port 9 with the multiopus PT
+                if line.contains(" 0 ") {
+                    let parts = line.components(separatedBy: " ")
+                    if parts.count >= 3 {
+                        result.append("\(parts[0]) 9 \(parts[2]) \(pt)")
+                        audioFixed = true
+                        continue
+                    }
+                }
+                // Port is non-zero but may not include multiopus PT — add it
+                if !line.contains(" \(pt)") && !line.hasSuffix(" \(pt)") {
+                    result.append(line + " \(pt)")
+                } else {
+                    result.append(line)
+                }
+                audioFixed = true
+                continue
+            }
+            if line.hasPrefix("m=") { inAudio = false }
+
+            // After the last attribute in the audio section, inject multiopus lines
+            if inAudio && audioFixed && line.hasPrefix("m=") {
+                // Insert before the next m= line
+                result.append(rtpmap)
+                if let fb = multiopusRtcpFb { result.append(fb) }
+                if let fmtp = multiopusFmtp { result.append(fmtp) }
+                inAudio = false
+                audioFixed = false
+            }
+            result.append(line)
+        }
+
+        // If we're still in the audio section at the end of the SDP, append there
+        if inAudio && audioFixed {
+            result.append(rtpmap)
+            if let fb = multiopusRtcpFb { result.append(fb) }
+            if let fmtp = multiopusFmtp { result.append(fmtp) }
+        }
+
         return result.joined(separator: sep)
     }
 

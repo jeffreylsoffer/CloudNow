@@ -337,7 +337,11 @@ final class GFNStreamController: NSObject {
             let h265SafeSdp = settings.codec == .h265
                 ? SDPMunger.rewriteH265LevelId(SDPMunger.rewriteH265TierFlag(codecFilteredSdp))
                 : codecFilteredSdp
-            let mangledAnswerSdp = SDPMunger.injectBandwidth(h265SafeSdp, videoKbps: settings.maxBitrateKbps)
+            // For 5.1 surround: ensure the answer accepts the server's multiopus codec
+            let surroundSdp = settings.surroundAudio
+                ? SDPMunger.ensureMultiopus(answer: h265SafeSdp, offer: sdp)
+                : h265SafeSdp
+            let mangledAnswerSdp = SDPMunger.injectBandwidth(surroundSdp, videoKbps: settings.maxBitrateKbps, surroundAudio: settings.surroundAudio)
             print("[Stream] Answer SDP (\(mangledAnswerSdp.count) chars):")
             mangledAnswerSdp.components(separatedBy: "\r\n").forEach { print("  \($0)") }
 
@@ -459,6 +463,9 @@ final class GFNStreamController: NSObject {
             "m=audio 0 RTP/AVP",
             "a=msid:audio",
         ]
+        if settings.surroundAudio {
+            lines.append("a=audio.surround:1")
+        }
         if settings.micEnabled {
             lines += [
                 "m=mic 0 RTP/AVP",
